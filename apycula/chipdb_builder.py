@@ -420,7 +420,13 @@ def main():
         for col, typ in enumerate(row_dat):
             locations.setdefault(typ, []).append((row, col))
 
-    pin_names = pindef.get_locs(params['device'], params['package'], True)
+    rep_pkg = params['package']
+    if rep_pkg not in db.pinout.get(params['device'], {}):
+        avail_pkgs = sorted(db.pinout.get(params['device'], {}).keys())
+        if avail_pkgs:
+            rep_pkg = avail_pkgs[0]
+
+    pin_names = pindef.get_locs(params['device'], rep_pkg, True)
     edges = {'T': fse['header']['grid'][61][0],
              'B': fse['header']['grid'][61][-1],
              'L': [row[0] for row in fse['header']['grid'][61]],
@@ -437,14 +443,50 @@ def main():
     db.cmd_hdr = gen_hdr(device, params)
     db.cmd_ftr = gen_ftr()
 
-    # IOB
-    diff_cap_info = pindef.get_diff_adc_cap_info(params['device'], params['package'], True)
+    # IOB: merge die-wide diff/ADC capabilities and DQS strobe/DQ roles across all
+    # package JSON files for this device so die capabilities are not lost when one
+    # representative package omits bonded pins (e.g. IOL11A/B in PBGA256 vs PBGA256S).
+    diff_cap_info = pindef.get_diff_adc_cap_info(params['device'], rep_pkg, True)
+    gowinhome = os.getenv("GOWINHOME")
+    if gowinhome:
+        import glob as _glob
+        import json as _json
+        for jp in sorted(_glob.glob(f"{gowinhome}/IDE/data/device/{params['device']}/*.json")):
+            with open(jp) as jf:
+                jdata = _json.load(jf)
+            io_pins = [p for p in jdata.get('PIN_DATA', []) if p.get('TYPE') == 'I/O']
+            pos_map = {}
+            neg_map = {}
+            for p in io_pins:
+                pname = p.get('NAME')
+                if not pname:
+                    continue
+                dqs_tag = p.get('DQS', '')
+                if dqs_tag:
+                    m = re.match(r"^(DQS|DQ)(\d+)$", dqs_tag)
+                    if m:
+                        db.dqs_pads[pname] = (int(m.group(2)), m.group(1) == 'DQS')
+                if 'DIFF' in p:
+                    is_pos = p['DIFF'] == 'P'
+                    is_true = 'TRUELVDS' in p
+                    adc_bus = p.get('ADC_INPUT') or None
+                    if is_pos:
+                        pos_map[pname] = (is_true, adc_bus, p.get('PAIR'))
+                    else:
+                        neg_map[pname] = (is_true, adc_bus)
+            for pname, (is_true, adc_bus, mate) in pos_map.items():
+                if mate and mate in neg_map:
+                    cur = diff_cap_info.get(pname)
+                    if cur is None or (not cur[0]) or (is_true and not cur[1]):
+                        diff_cap_info[pname] = (True, is_true, True, adc_bus)
+                        diff_cap_info[mate] = (True, is_true, False, neg_map[mate][1])
+
     fse_iob(fse, db, diff_cap_info, locations, device)
     if chipdb.is_GW5_family(device):
         chipdb.fill_GW5A_io_bels(db)
-    chipdb.dat_fill_io_cfgs(db, dat, device, db.pinout[params['device']][params['package']])
+    chipdb.dat_fill_io_cfgs(db, dat, device, db.pinout[params['device']][rep_pkg])
 
-    pad_locs = pindef.get_pll_pads_locs(params['device'], params['package'])
+    pad_locs = pindef.get_pll_pads_locs(params['device'], rep_pkg)
     chipdb.pll_pads(db, device, pad_locs)
 
     chipdb.dat_portmap(dat, db, device)

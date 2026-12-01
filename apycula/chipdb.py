@@ -192,6 +192,10 @@ class Device:
     # Where are the CLKDIV2s associated with a specific HCLK located
     # hclk idx : {(row, col, div2_idx), }
     hclk_div2: Dict[int, Set[Tuple[int, int, int]]] = field(default_factory=dict)
+    # DQS group id -> (row, col) of the DQS BEL tile serving that byte lane
+    dqs_groups: Dict[int, Tuple[int, int]] = field(default_factory=dict)
+    # IO pad name (e.g. 'IOB21A') -> (dqs_group_id, is_strobe_pad)
+    dqs_pads: Dict[str, Tuple[int, bool]] = field(default_factory=dict)
 
     def __getitem__(self, pos: Tuple[int, int]) -> Tile:
         """Get tile at (row, col)."""
@@ -724,6 +728,84 @@ def set_banks(fse, dat, db):
                         db[row, col].bels.setdefault(f"BANK{rd[0]}", Bel())
                 if 'IOBC' in  db.longval[ttyp]:
                     simplified_io_rows.add(row)
+            if (ttyp in db.shortval and 'DLL0' in db.shortval[ttyp]
+                    and 'DllIn' in dat.compat_dict
+                    and len(db.logicinfo.get('DLL', {})) >= 10):
+                dll_in = dat.compat_dict['DllIn']
+                dll_out = dat.compat_dict['DllOut']
+                portmap = {}
+                for pname, idx in (('CLKIN', 0), ('STOP', 1), ('RESET', 2), ('UPDNCNTL', 3)):
+                    if idx < len(dll_in) and dll_in[idx] >= 0:
+                        portmap[pname] = wnames.wirenames[dll_in[idx]]
+                for i in range(8):
+                    if i < len(dll_out) and dll_out[i] >= 0:
+                        portmap[f'STEP{i}'] = wnames.wirenames[dll_out[i]]
+                if len(dll_out) > 8 and dll_out[8] >= 0:
+                    portmap['LOCK'] = wnames.wirenames[dll_out[8]]
+                if 'CLKIN' in portmap and 'LOCK' in portmap:
+                    dll_bel = db[row, col].bels.setdefault("DLL", Bel())
+                    dll_bel.portmap.update(portmap)
+            if (ttyp in db.longfuses and 'DQS' in db.longfuses[ttyp]
+                    and 'ClksrcIns' in dat.compat_dict
+                    and len(db.logicinfo.get('DQS', {})) >= 40):
+                cs_in = dat.compat_dict['ClksrcIns']
+                cs_out = dat.compat_dict['ClksrcOuts']
+                dqs_in_map = (
+                    ('PCLK', 4), ('RESET', 6),
+                    ('READ0', 7), ('READ1', 8), ('READ2', 9), ('READ3', 10),
+                    ('RCLKSEL0', 11), ('RCLKSEL1', 12), ('RCLKSEL2', 13),
+                    ('WSTEP0', 22), ('WSTEP1', 23), ('WSTEP2', 24), ('WSTEP3', 25),
+                    ('WSTEP4', 26), ('WSTEP5', 27), ('WSTEP6', 28), ('WSTEP7', 29),
+                    ('RLOADN', 30), ('RMOVE', 31), ('RDIR', 32),
+                    ('WLOADN', 33), ('WMOVE', 34), ('WDIR', 35),
+                    ('HOLD', 36),
+                )
+                portmap = {}
+                for pname, idx in dqs_in_map:
+                    if idx < len(cs_in) and cs_in[idx] >= 0:
+                        portmap[pname] = wnames.wirenames[cs_in[idx]]
+                dqs_out_map = (
+                    ('RVALID', 10), ('RBURST', 11), ('RFLAG', 12), ('WFLAG', 13),
+                )
+                for pname, idx in dqs_out_map:
+                    if idx < len(cs_out) and cs_out[idx] >= 0:
+                        portmap[pname] = wnames.wirenames[cs_out[idx]]
+                if 'PCLK' in portmap and 'RESET' in portmap:
+                    dqs_bel = db[row, col].bels.setdefault("DQS", Bel())
+                    dqs_bel.portmap.update(portmap)
+
+    # Populate DQS group -> (row, col) of the DQS BEL tile serving each lane
+    dqs_dat = dat.compat_dict.get('Dqs', {})
+    if dqs_dat:
+        edge_dqs = {'L': [], 'R': [], 'T': [], 'B': []}
+        for row in range(db.rows):
+            for col in range(db.cols):
+                if 'DQS' in db[row, col].bels:
+                    if row == 0:
+                        edge_dqs['T'].append((col, row, col))
+                    elif row == db.rows - 1:
+                        edge_dqs['B'].append((col, row, col))
+                    elif col == 0:
+                        edge_dqs['L'].append((row, row, col))
+                    elif col == db.cols - 1:
+                        edge_dqs['R'].append((row, row, col))
+        for side, key in (('L', 'LA'), ('R', 'RA'), ('T', 'TA'), ('B', 'BA')):
+            arr = dqs_dat.get(key, [])
+            ordered_groups = []
+            for g in arr:
+                if g >= 0 and g not in ordered_groups:
+                    ordered_groups.append(g)
+            bels_sorted = sorted(edge_dqs[side])
+            if len(ordered_groups) == len(bels_sorted):
+                for g, (_, r, c) in zip(ordered_groups, bels_sorted):
+                    db.dqs_groups[g] = (r, c)
+            # Also record default (group, False) from DAT for pads on this edge;
+            # fill_dqs_pads() will mark the exact strobe pads as True from package JSONs.
+            for ab in ('A', 'B'):
+                arr_ab = dqs_dat.get(side + ab, [])
+                for idx_1based, g in enumerate(arr_ab):
+                    if g >= 0 and idx_1based >= 1:
+                        db.dqs_pads.setdefault(f'IO{side}{idx_1based}{ab}', (g, False))
 
     # assign IO to the banks
     for col in range(1, db.cols + 1):
@@ -777,6 +859,8 @@ _known_logic_tables = {
             39: 'BSRAM_INIT',
             49: 'HCLK',
             52: 'DLLDLY',
+            55: 'DLL',
+            57: 'DQS',
             59: 'CFG',
             62: 'OSC',
             63: 'USB',
@@ -820,6 +904,7 @@ _known_tables = {
             53: 'DLLDEL0',
             54: 'DLLDEL1',
             56: 'DLL0',
+            58: 'DQS',
             60: 'CFG',
             64: 'USB',
             66: 'EFLASH',

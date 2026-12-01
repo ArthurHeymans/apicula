@@ -402,7 +402,7 @@ class Netlist:
         # Therefore, we will postpone their generation until after normal IOs, once the standard has been clarified.
         yield_later = []
 
-        belre = re.compile(r"X(\d+)Y(\d+)/(?:GSR|LUT|DFF|IOB|MUX|ALU|ODDR|OSC[ZFHWOA]?|BUF[GS]|RAM16SDP4|RAM16SDP2|RAM16SDP1|PLL|IOLOGIC|CLKDIV2|CLKDIV|BSRAM|ALU|MULTALU18X18|MULTALU27X18|MULTALU36X18|MULTADDALU18X18|MULTADDALU12X12|MULT36X36|MULT18X18|MULT12X12|MULT9X9|PADD18|PADD9|BANDGAP|DQCE|DCS|USERFLASH|EMCU|DHCEN|MIPI_OBUF|MIPI_IBUF|DLLDLY|PINCFG|PLLA|ADC|GW_JTAG)(\w*)")
+        belre = re.compile(r"X(\d+)Y(\d+)/(?:GSR|LUT|DFF|IOB|MUX|ALU|ODDR|OSC[ZFHWOA]?|BUF[GS]|RAM16SDP4|RAM16SDP2|RAM16SDP1|PLL|IOLOGIC|CLKDIV2|CLKDIV|BSRAM|ALU|MULTALU18X18|MULTALU27X18|MULTALU36X18|MULTADDALU18X18|MULTADDALU12X12|MULT36X36|MULT18X18|MULT12X12|MULT9X9|PADD18|PADD9|BANDGAP|DQCE|DCS|USERFLASH|EMCU|DHCEN|MIPI_OBUF|MIPI_IBUF|DLLDLY|DLL|DQS|PINCFG|PLLA|ADC|GW_JTAG)(\w*)")
         for cell_name, cell_data in self.in_file['modules'][self.top_module_name]['cells'].items():
             cell = self.fill_cell_desc(cell_name, cell_data)
             bel_attr = cell.attrs.get('NEXTPNR_BEL')
@@ -417,7 +417,7 @@ class Netlist:
             if cell.typ == 'IOB':
                 bel = IoBelDesc(x, y, idx, cell)
             elif cell.typ in {'IOLOGIC', 'IOLOGICI', 'IOLOGICO', 'IOLOGIC_DUMMY', 'ODDR', 'ODDRC', 'OSER4',
-                   'OSER8', 'OSER10', 'OVIDEO', 'IDDR', 'IDDRC', 'IDES4', 'IDES8', 'IDES10', 'IVIDEO',
+                   'OSER8', 'OSER8_MEM', 'OSER10', 'OVIDEO', 'IDDR', 'IDDRC', 'IDES4', 'IDES8', 'IDES8_MEM', 'IDES10', 'IVIDEO',
                    'IOLOGICI_EMPTY', 'IOLOGICO_EMPTY'}:
                 if idx[-1] in 'IO':
                     idx = idx[:-1]
@@ -655,6 +655,22 @@ class ChipDB:
             return get_shortval_fuses(self.db, ttyp, av, f'HCLK')
         return []
 
+    def get_dll_attr_val(self, attrval: AttrVal, av: set[tuple[int, int]]):
+        add_attr_val(self.db, 'DLL', av, attrids.dll_attrids[attrval.attr], attrids.dll_attrvals[attrval.val])
+
+    def get_dll_fuses(self, x: int, y: int, av: set[tuple[int, int]]) -> set[Coord]:
+        ttyp = self.get_ttyp(x, y)
+        if ttyp not in self.db.shortval or 'DLL0' not in self.db.shortval[ttyp]:
+            raise Exception(f"DLL0 fuse table not available at X{x}Y{y} (ttyp={ttyp})")
+        return get_shortval_fuses(self.db, ttyp, av, 'DLL0')
+
+    def get_dqs_fuses(self, x: int, y: int, codes: set[int]) -> set[Coord]:
+        ttyp = self.get_ttyp(x, y)
+        lf = self.db.longfuses.get(ttyp, None)
+        if not lf or 'DQS' not in lf:
+            raise Exception(f"DQS fuse table not available at X{x}Y{y} (ttyp={ttyp})")
+        return get_long_fuses(self.db, ttyp, codes, 'DQS')
+
     def get_bsram_attr_val(self, attrval: AttrVal, av: set[tuple[int, int]]):
         val = attrval.val
         if isinstance(val, str):
@@ -807,7 +823,10 @@ class UsedSlices:
 class BankDesc:
     """ IO bank """
     _vcc_ios = {'LVCMOS10': '1.0', 'LVCMOS12': '1.2', 'LVCMOS15': '1.5', 'LVCMOS18': '1.8', 'LVCMOS25': '2.5',
-                'LVCMOS33': '3.3', 'LVDS25': '2.5', 'LVDS25E': '2.5', 'LVCMOS33D': '3.3', 'LVCMOS_D': '3.3', 'MIPI': '1.2',
+                'LVCMOS33': '3.3', 'LVTTL33': '3.3', 'LVDS25': '2.5', 'LVDS25E': '2.5',
+                'LVCMOS12D': '1.2', 'LVCMOS15D': '1.5', 'LVCMOS18D': '1.8', 'LVCMOS25D': '2.5', 'LVCMOS33D': '3.3',
+                'HSTL15': '1.5', 'HSTL18_I': '1.8', 'HSTL18_II': '1.8',
+                'HSTL15D': '1.5', 'HSTL18D_I': '1.8', 'HSTL18D_II': '1.8',
                 'SSTL15': '1.5', 'SSTL18_I': '1.8', 'SSTL18_II': '1.8', 'SSTL25_I': '2.5', 'SSTL25_II': '2.5',
                 'SSTL33_I': '3.3', 'SSTL33_II': '3.3', 'SSTL15D': '1.5', 'SSTL18D_I': '1.8', 'SSTL18D_II': '1.8',
                 'SSTL25D_I': '2.5', 'SSTL25D_II': '2.5', 'SSTL33D_I': '3.3', 'SSTL33D_II': '3.3', 'MIPI': '2.5'}
@@ -866,6 +885,10 @@ class BankDesc:
             else:
                 cur_val = self.attrs.get(attr)
                 if new_val and new_val != cur_val:
+                    v_new = self._vcc_ios.get(new_val) or bel.cell.attrs.get('BANK_VCCIO')
+                    v_cur = self._vcc_ios.get(cur_val) or self.set_attr_bels[attr].cell.attrs.get('BANK_VCCIO') or self.attrs.get('BANK_VCCIO')
+                    if attr == 'IO_TYPE' and v_new and v_new == v_cur:
+                        return
                     set_bel = self.set_attr_bels[attr]
                     raise Exception(f"{attr} conflict: X{bel.x}Y{bel.y}/IOB{bel.idx_str} ({bel.cell.name}) is trying to set {new_val} but X{set_bel.x}Y{set_bel.y}/IOB{set_bel.idx_str} ({set_bel.cell.name}) already set {cur_val}")
 
@@ -908,7 +931,10 @@ class BankDesc:
                         raise Exception(f"LVDS bel X{bel.x}Y{bel.y}/IOB{bel.idx_str} must have IO_TYPE.")
                 else:
                     io_type = bel.cell.attrs['IO_TYPE']
-                self.lvds_BANK_VCCIO = self._vcc_ios[io_type]
+                diff_vccio = self._vcc_ios[io_type]
+                if self.lvds_BANK_VCCIO and self.lvds_BANK_VCCIO != diff_vccio:
+                    raise Exception(f"BANK_VCCIO conflict: X{bel.x}Y{bel.y}/IOB{bel.idx_str} ({bel.cell.name}) requires {diff_vccio}V ({io_type}) but bank already has differential output at {self.lvds_BANK_VCCIO}V")
+                self.lvds_BANK_VCCIO = diff_vccio
                 self.has_lvds_outputs = True
                 if bel.is_true_lvds_output():
                     self.has_true_lvds_outputs = True
@@ -1072,6 +1098,9 @@ class Device:
 
         # BSRAM bels with INIT info
         self.bsram_bels_with_init = []
+        # Pending IOLOGIC blocks keyed by (x, y, idx_str) so co-located OUT+IN
+        # (e.g. OSER8_MEM + IDES8_MEM) are resolved in one combined fuse evaluation.
+        self._pending_iologic = {}
 
     def get_mipi_io_type(self) -> str:
         return 'LVDS25'
@@ -1092,9 +1121,9 @@ class Device:
             new_name = refine_attrs.get(new_attr, new_attr)
             new_attrs[new_name] = new_val
 
-        new_io_type = new_attrs.get('IO_TYPE')
-        if new_io_type:
-            new_attrs['IO_TYPE'] = self.get_io_type_alias(new_io_type)
+        # Preserve the original voltage-bearing IO_TYPE on the cell so BankDesc
+        # validates BANK_VCCIO accurately; apply get_io_type_alias() only when
+        # mapping to IOB fuse codes.
 
         # change type for differential IO
         new_typ = cell.typ
@@ -1721,7 +1750,7 @@ class Device:
                 #print(attrval)
                 self.chipdb.get_iob_attr_val(attrval, av)
             #print(bank_desc.io_type, bank_desc.bank_vccio)
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_io_type_alias(bank_desc.io_type)), av)
             self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
             fuses += self.get_iob_fuses(io_cfg.x, io_cfg.y, io_cfg.idx_str, av)
         return fuses
@@ -1733,7 +1762,33 @@ class Device:
         for bank, bank_desc in self.io_banks.items():
             av = set()
             for attrval in bank_desc.get_attrs():
+                if attrval.attr == 'IO_TYPE':
+                    attrval = AttrVal('IO_TYPE', self.get_io_type_alias(attrval.val))
                 self.chipdb.get_bank_attr_val(attrval, av)
+            explicit_internal = False
+            explicit_external = False
+            implicit_sstl_in = False
+            for b in bank_desc.bels:
+                vref = b.cell.attrs.get('VREF')
+                if vref == 'INTERNAL':
+                    explicit_internal = True
+                elif vref in {'VREF1_LOAD', 'VREF2_LOAD', 'OFF'}:
+                    if vref != 'OFF':
+                        explicit_external = True
+                elif vref is not None:
+                    raise Exception(f"Unsupported VREF={vref!r} on X{b.x}Y{b.y}/IOB{b.idx_str} ({b.cell.name})")
+                else:
+                    io_t = b.cell.attrs.get('IO_TYPE', '')
+                    if io_t.startswith('SSTL') and not io_t.endswith('D') and b.cell.typ in {'IBUF', 'IOBUF'}:
+                        implicit_sstl_in = True
+            if explicit_internal and explicit_external:
+                raise Exception(f"Bank {bank} has conflicting VREF settings (INTERNAL vs external VREF_LOAD)")
+            if explicit_internal or (implicit_sstl_in and not explicit_external):
+                iob_li = self.chipdb.db.logicinfo.get('IOB', {})
+                i50_key = (attrids.iob_attrids['IO_BANK'], attrids.iob_attrvals['I50'])
+                if i50_key not in iob_li:
+                    raise Exception(f"Internal VREF (IO_BANK=I50) is not supported on this device (bank {bank})")
+                self.chipdb.get_bank_attr_val(AttrVal('IO_BANK', 'I50'), av)
             bits = self.chipdb.get_bank_fuses(bank_desc.x, bank_desc.y, av, bank)
             bits.update(self.chipdb.get_bank_io_fuses(bank_desc.x, bank_desc.y, av))
             if bits:
@@ -1751,7 +1806,7 @@ class Device:
                     default_io_type = self.get_default_tlvds_io_type()
                     bank_desc.set_attr("IO_TYPE", default_io_type)
                 if bank_desc.has_lvds_outputs:
-                    bank_desc.force_bank_vccio(self.get_lvds_bank_vccio())
+                    bank_desc.force_bank_vccio(bank_desc.lvds_BANK_VCCIO or self.get_lvds_bank_vccio())
                 if not bank_desc.bank_pull_strength:
                     default_pull_strength = self.get_default_pull_strength()
                     bank_desc.set_attr("PULL_STRENGTH", default_pull_strength)
@@ -1816,7 +1871,8 @@ class Device:
     def process_OBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         av = self.set_io_attrvals(bel, self.default_obuf_attrs)
         fuses = []
-        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+        io_type = self.get_io_type_alias(bel.cell.attrs.get('IO_TYPE', bank_desc.io_type))
+        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
         fuses += self.get_iob_fuses(bel.x, bel.y, bel.idx_str, av)
         return fuses
@@ -1826,9 +1882,9 @@ class Device:
         fuses = []
         if not bank_desc.has_outputs:
             io_type = bel.cell.attrs.get('IO_TYPE', self.get_default_io_type())
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         else:
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+            io_type = bel.cell.attrs.get('IO_TYPE', bank_desc.io_type)
+        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_io_type_alias(io_type)), av)
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
         fuses += self.get_iob_fuses(bel.x, bel.y, bel.idx_str, av)
         return fuses
@@ -1836,7 +1892,8 @@ class Device:
     def process_TBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         av = self.set_io_attrvals(bel, self.default_tbuf_attrs)
         fuses = []
-        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+        io_type = self.get_io_type_alias(bel.cell.attrs.get('IO_TYPE', bank_desc.io_type))
+        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
         fuses += self.get_iob_fuses(bel.x, bel.y, bel.idx_str, av)
         return fuses
@@ -1844,7 +1901,7 @@ class Device:
     def process_IOBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         if bel.is_i3c_io():
             av = self.set_io_attrvals(bel, self.default_i3c_iobuf_attrs, defaults_only = True)
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_io_type_alias(bank_desc.io_type)), av)
         elif bel.is_mipi_in():
             if bel.idx_str == 'A':
                 av = self.set_io_attrvals(bel, self.default_mipi_iobuf_attrs, defaults_only = True)
@@ -1853,7 +1910,8 @@ class Device:
                 av = self.set_io_attrvals(bel, self.default_mipi_iobuf_attrs, defaults_only = True)
         else:
             av = self.set_io_attrvals(bel, self.default_iobuf_attrs)
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+            io_type = self.get_io_type_alias(bel.cell.attrs.get('IO_TYPE', bank_desc.io_type))
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         fuses = []
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
         self.set_iobuf_attrs(bel, av)
@@ -1953,7 +2011,7 @@ class Device:
         fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
         if io_type:
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_io_type_alias(io_type)), av)
         else:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_default_elvds_io_type()), av)
         # A vs B pullup
@@ -1968,11 +2026,12 @@ class Device:
     def process_ELVDS_OBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs, force_attrs = {'DRIVE': '8', 'BANK_VCCIO': self.get_lvds_bank_vccio()})
-        fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
+        vccio = bank_desc.bank_vccio if io_type and bank_desc.bank_vccio else self.get_lvds_bank_vccio()
+        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs, force_attrs = {'DRIVE': '8', 'BANK_VCCIO': vccio})
+        fuses = []
         if io_type:
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_io_type_alias(io_type)), av)
         else:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_default_elvds_io_type()), av)
         fuses += self.get_iob_fuses(bel.x, bel.y, bel.idx_str, av)
@@ -1985,7 +2044,7 @@ class Device:
         fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
         if io_type:
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_io_type_alias(io_type)), av)
         else:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_default_elvds_io_type()), av)
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
@@ -1999,7 +2058,7 @@ class Device:
         fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
         if io_type:
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_io_type_alias(io_type)), av)
         else:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_default_elvds_io_type()), av)
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
@@ -2075,8 +2134,17 @@ class Device:
             cell = self.pnr.get_cell(bel.cell.attrs['MAIN_CELL'])
         else:
             cell = bel.cell
-        fclk = {'HCLK_OUT0': 'SPINE10', 'HCLK_OUT1': 'SPINE11', 'HCLK_OUT2': 'SPINE12',
-                'HCLK_OUT3': 'SPINE13'}.get(cell.attrs['IOLOGIC_FCLK'], 'UNKNOWN')
+        raw_fclk = cell.attrs.get('IOLOGIC_FCLK')
+        fclk_map = {
+            'HCLK_OUT0': 'SPINE10', 'HCLK_OUT1': 'SPINE11',
+            'HCLK_OUT2': 'SPINE12', 'HCLK_OUT3': 'SPINE13',
+        }
+        if raw_fclk in fclk_map:
+            fclk = fclk_map[raw_fclk]
+        elif cell.typ in {'ODDR', 'ODDRC', 'IDDR', 'IDDRC'} and raw_fclk in {None, '', 'UNKNOWN'}:
+            fclk = 'UNKNOWN'
+        else:
+            raise Exception(f"Invalid or missing IOLOGIC_FCLK={raw_fclk!r} on X{bel.x}Y{bel.y}/IOLOGIC{bel.idx_str} ({cell.name})")
         main_cell_outmode = cell.parms.get('OUTMODE')
         main_cell_inmode = cell.parms.get('INMODE')
         return IologicBelDesc(bel.x, bel.y, bel.idx_str, bel.cell, fclk, main_cell_outmode, main_cell_inmode)
@@ -2112,10 +2180,11 @@ class Device:
         else:
             attr_vals.append(AttrVal('TSHX', 'INV'))
         val = cell_parms.get('HWL', 'FALSE')
-        if val == 'TRUE':
+        if str(val).upper() == 'TRUE':
             attr_vals.append(AttrVal('UPDATE', 'SAME'))
-        val = cell_parms.get('GSREN', 'TRUE')
-        if val == 'TRUE':
+        default_gsren = 'FALSE' if bel.cell.typ in {'OSER8_MEM', 'IDES8_MEM'} else 'TRUE'
+        val = cell_parms.get('GSREN', default_gsren)
+        if str(val).upper() == 'TRUE':
             attr_vals.append(AttrVal('GSR', 'ENGSR'))
         else:
             attr_vals.append(AttrVal('GSR', 'DISGSR'))
@@ -2130,7 +2199,9 @@ class Device:
         if val:
             attr_vals.append(AttrVal('UPDATE', val))
 
-        if cell_parms['OUTMODE'] == 'ODDRX8' or cell_parms['OUTMODE'] == 'DDRENABLE16':
+        if str(cell_parms.get('LSREN', 'true')).lower() == 'false':
+            attr_vals.append(AttrVal('LSROMUX_0', '0'))
+        elif cell_parms['OUTMODE'] == 'ODDRX8' or cell_parms['OUTMODE'] == 'DDRENABLE16':
             attr_vals.append(AttrVal('LSROMUX_0', '0'))
         elif cell_parms['OUTMODE'] != 'ODDRX1' or bel.cell.typ == 'ODDRC':
             attr_vals.append(AttrVal('LSROMUX_0', '1'))
@@ -2150,7 +2221,13 @@ class Device:
         attr_vals.append(AttrVal('CLKOMUX', 'ENABLE'))
 
         # out fclk
-        if cell_parms['OUTMODE'] != 'ODDRX1':
+        if bel.cell.typ == 'OSER8_MEM' or bel.main_cell_outmode == 'MODDRX4':
+            tclk_src = cell_parms.get('TCLK_SOURCE')
+            if tclk_src is None and bel.cell.typ == 'IOLOGIC_DUMMY':
+                tclk_src = self.pnr.get_cell(bel.cell.attrs['MAIN_CELL']).parms.get('TCLK_SOURCE', 'DQSW0')
+            wrclk = 'DQSW270' if tclk_src == 'DQSW270' else 'DQSW'
+            attr_vals.append(AttrVal('CLKODDRMUX_WRCLK', wrclk))
+        elif cell_parms['OUTMODE'] != 'ODDRX1':
             attr_vals.append(AttrVal('CLKODDRMUX_WRCLK', 'ECLK0'))
         if bel.fclk in {'SPINE12', 'SPINE13'}:
             attr_vals.append(AttrVal('CLKODDRMUX_ECLK', 'ECLK1'))
@@ -2167,7 +2244,10 @@ class Device:
 
         if bel.cell.typ not in {'IDDR', 'IDDRC'}:
             attr_vals.append(AttrVal('CLKIMUX_1', '1'))
-            attr_vals.append(AttrVal('LSRIMUX_0', '1'))
+            if str(cell_parms.get('LSREN', 'true')).lower() == 'false':
+                attr_vals.append(AttrVal('LSRIMUX_0', '0'))
+            else:
+                attr_vals.append(AttrVal('LSRIMUX_0', '1'))
             if cell_parms['INMODE'] == 'IDDRX8' or cell_parms['INMODE'] == 'DDRENABLE16':
                 attr_vals.append(AttrVal('LSRIMUX_0', '0'))
             if cell_parms['INMODE'] == 'DDRENABLE16':
@@ -2187,6 +2267,8 @@ class Device:
 
         attr_vals.append(AttrVal('LSROMUX_0', '0'))
         attr_vals.append(AttrVal('CLKIMUX', 'ENABLE'))
+        if bel.cell.typ == 'IDES8_MEM':
+            attr_vals.append(AttrVal('FIFO', 'ENABLE'))
 
         # in fclk
         if bel.fclk in {'SPINE12', 'SPINE13'}:
@@ -2204,31 +2286,62 @@ class Device:
     def make_IologicBelDesc(self, bel: BelDesc) -> IologicBelDesc:
         return IologicBelDesc(bel.x, bel.y, bel.idx_str, bel.cell, bel.fclk, bel.main_cell_outmode, bel.main_cell_inmode)
 
+    def _queue_iologic(self, direction: str, iol_bel: IologicBelDesc, attr_vals: list[AttrVal]):
+        key = (iol_bel.x, iol_bel.y, iol_bel.idx_str)
+        slot = self._pending_iologic.setdefault(key, {})
+        if direction in slot:
+            prev = slot[direction][0]
+            raise Exception(
+                f"Duplicate {direction} IOLOGIC on X{iol_bel.x}Y{iol_bel.y}/IOLOGIC{iol_bel.idx_str}: "
+                f"{prev.cell.name} and {iol_bel.cell.name}"
+            )
+        slot[direction] = (iol_bel, attr_vals)
+
+    def flush_pending_iologic_fuses(self) -> list[CellFuseBits]:
+        fuses = []
+        for (x, y, idx_str), slot in self._pending_iologic.items():
+            if 'OUT' in slot and 'IN' in slot:
+                out_bel, out_attrs = slot['OUT']
+                in_bel, in_attrs = slot['IN']
+                # Validate shared GSR consistency
+                out_gsr = [a.val for a in out_attrs if a.attr == 'GSR']
+                in_gsr = [a.val for a in in_attrs if a.attr == 'GSR']
+                if out_gsr and in_gsr and out_gsr[-1] != in_gsr[-1]:
+                    raise Exception(
+                        f"Conflicting GSREN on co-located IOLOGIC X{x}Y{y}/IOLOGIC{idx_str}: "
+                        f"{out_bel.cell.name} ({out_gsr[-1]}) vs {in_bel.cell.name} ({in_gsr[-1]})"
+                    )
+                # Drop each half's placeholder disable for the opposite direction's LSR
+                combined = [a for a in out_attrs if not (a.attr == 'LSRIMUX_0' and a.val == '0')]
+                combined += [a for a in in_attrs if not (a.attr == 'LSROMUX_0' and a.val == '0')]
+                av = self.set_iologic_attrvals(out_bel, combined)
+                bits = self.chipdb.get_iologic_fuses(x, y, av, idx_str)
+                if bits:
+                    fuses.append(CellFuseBits(x, y, bits))
+            else:
+                bel, attr_vals = next(iter(slot.values()))
+                av = self.set_iologic_attrvals(bel, attr_vals)
+                bits = self.chipdb.get_iologic_fuses(x, y, av, idx_str)
+                if bits:
+                    fuses.append(CellFuseBits(x, y, bits))
+        self._pending_iologic.clear()
+        return fuses
+
     def common_out_iologic_handler(self, bel: IologicBelDesc) -> list[CellFuseBits]:
         iol_bel = self.make_IologicBelDesc(bel)
         iol_bel = self.set_iologic_bel_fclk(iol_bel)
         attr_vals = self.common_iologic_handler(iol_bel)
         attr_vals += self.get_out_iologic_attrs(iol_bel)
-
-        av = self.set_iologic_attrvals(iol_bel, attr_vals)
-        fuses = []
-        bits = self.chipdb.get_iologic_fuses(iol_bel.x, iol_bel.y, av, iol_bel.idx_str)
-        if bits:
-            fuses.append(CellFuseBits(iol_bel.x, iol_bel.y, bits))
-        return fuses
+        self._queue_iologic('OUT', iol_bel, attr_vals)
+        return []
 
     def common_in_iologic_handler(self, bel: IologicBelDesc) -> list[CellFuseBits]:
         iol_bel = self.make_IologicBelDesc(bel)
         iol_bel = self.set_iologic_bel_fclk(iol_bel)
         attr_vals = self.common_iologic_handler(iol_bel)
         attr_vals += self.get_in_iologic_attrs(iol_bel)
-
-        av = self.set_iologic_attrvals(iol_bel, attr_vals)
-        fuses = []
-        bits = self.chipdb.get_iologic_fuses(iol_bel.x, iol_bel.y, av, iol_bel.idx_str)
-        if bits:
-            fuses.append(CellFuseBits(iol_bel.x, iol_bel.y, bits))
-        return fuses
+        self._queue_iologic('IN', iol_bel, attr_vals)
+        return []
 
 
     def get_ODDR_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
@@ -2250,6 +2363,11 @@ class Device:
         return self.common_out_iologic_handler(bel)
 
     def get_OSER8_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        return self.common_out_iologic_handler(bel)
+
+    def get_OSER8_MEM_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        if 'OUTMODE' not in bel.cell.parms:
+            bel.cell.parms['OUTMODE'] = 'MODDRX4'
         return self.common_out_iologic_handler(bel)
 
     def get_OSER10_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
@@ -2279,6 +2397,91 @@ class Device:
     def get_IDES8_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         return self.common_in_iologic_handler(bel)
 
+    def get_IDES8_MEM_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        if 'INMODE' not in bel.cell.parms:
+            bel.cell.parms['INMODE'] = 'MIDDRX4'
+        return self.common_in_iologic_handler(bel)
+
+    @staticmethod
+    def _parse_bool_or_bit_param(parms: dict, key: str, default: bool) -> bool:
+        if key not in parms:
+            return default
+        raw = str(parms[key]).strip().lower()
+        if raw in {'true', '1'}:
+            return True
+        if raw in {'false', '0'}:
+            return False
+        if raw and set(raw) <= {'0', '1'}:
+            return int(raw, 2) != 0
+        raise Exception(f"Invalid boolean/bit parameter {key}={parms[key]!r}")
+
+    def get_DLL_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        cell_parms = bel.cell.parms
+        av = set()
+        clksel = bel.cell.attrs.get('DLL_CLKSEL', 'SYSCLK')
+        if clksel not in {'SYSCLK', 'HECLK0', 'HECLK1', 'HECLK2', 'HECLK3'}:
+            raise Exception(f"Unsupported DLL_CLKSEL={clksel!r} on X{bel.x}Y{bel.y} ({bel.cell.name})")
+        self.chipdb.get_dll_attr_val(AttrVal('CLKSEL', clksel), av)
+        self.chipdb.get_dll_attr_val(AttrVal('ROSC', 'ENABLE'), av)
+        self.chipdb.get_dll_attr_val(AttrVal('ROUNDOFF', 'ENABLE'), av)
+        self.chipdb.get_dll_attr_val(AttrVal('RSTPOL', 'NOINV'), av)
+        # Vendor primitive default for SCAL_EN is "true"
+        if self._parse_bool_or_bit_param(cell_parms, 'SCAL_EN', True):
+            self.chipdb.get_dll_attr_val(AttrVal('CODESCALEN', 'ENABLE'), av)
+            codescal_map = {
+                '000': None,
+                '001': 'POS_22', '010': 'POS_33', '011': 'POS_44',
+                '100': 'NEG_11', '101': 'NEG_22', '110': 'NEG_33', '111': 'NEG_44',
+            }
+            cs = str(cell_parms.get('CODESCAL', '000')).strip()
+            if cs not in codescal_map:
+                raise Exception(f"Unsupported DLL CODESCAL={cs!r} on X{bel.x}Y{bel.y} ({bel.cell.name})")
+            if codescal_map[cs] is not None:
+                self.chipdb.get_dll_attr_val(AttrVal('CODESCAL', codescal_map[cs]), av)
+        if self._parse_bool_or_bit_param(cell_parms, 'DIV_SEL', False):
+            self.chipdb.get_dll_attr_val(AttrVal('DIVSEL', 'FAST'), av)
+        if self._parse_bool_or_bit_param(cell_parms, 'DLL_FORCE', False):
+            self.chipdb.get_dll_attr_val(AttrVal('FORCE', 'ENABLE'), av)
+        bits = self.chipdb.get_dll_fuses(bel.x, bel.y, av)
+        return [CellFuseBits(bel.x, bel.y, bits)] if bits else []
+
+    def get_DQS_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        cell_parms = bel.cell.parms
+        dqs_mode = str(cell_parms.get('DQS_MODE', 'X1')).strip().upper()
+        if dqs_mode != 'X4':
+            raise Exception(f"Unsupported DQS_MODE={dqs_mode!r} on X{bel.x}Y{bel.y} ({bel.cell.name}); only X4 is verified")
+        rd_pntr = str(cell_parms.get('RD_PNTR', '000')).strip()
+        if rd_pntr and set(rd_pntr) <= {'0', '1'} and int(rd_pntr, 2) != 0:
+            raise Exception(f"Unsupported non-zero DQS RD_PNTR={rd_pntr!r} on X{bel.x}Y{bel.y} ({bel.cell.name})")
+        fifo_sel = str(cell_parms.get('FIFO_MODE_SEL', '0')).strip()
+        if fifo_sel and set(fifo_sel) <= {'0', '1'} and int(fifo_sel, 2) != 0:
+            raise Exception(f"Unsupported non-zero DQS FIFO_MODE_SEL={fifo_sel!r} on X{bel.x}Y{bel.y} ({bel.cell.name})")
+
+        dqs_li = self.chipdb.db.logicinfo.get('DQS')
+        if not dqs_li:
+            raise Exception(f"Device does not have DQS logicinfo table (X{bel.x}Y{bel.y}, {bel.cell.name})")
+
+        # Portable (attr_id, val_id) pairs for DQS_MODE=X4 verified against GW2A-18C vendor bitstreams
+        pairs = [
+            (4, 1), (7, 1), (8, 1), (10, 19), (11, 1), (12, 20),
+            (23, 1), (25, 14), (25, 15), (25, 26), (26, 15),
+        ]
+        if not self._parse_bool_or_bit_param(cell_parms, 'GSREN', False):
+            pairs.append((6, 2))
+        if self._parse_bool_or_bit_param(cell_parms, 'HWL', False):
+            pairs.append((24, 21))
+        if bel.x < self.chipdb.db.cols // 2:
+            pairs.append((3, 13))
+
+        codes = set()
+        for pair in pairs:
+            if pair not in dqs_li:
+                raise Exception(f"DQS logicinfo pair {pair} not supported on this device (X{bel.x}Y{bel.y}, {bel.cell.name})")
+            codes.add(dqs_li[pair])
+
+        bits = self.chipdb.get_dqs_fuses(bel.x, bel.y, codes)
+        return [CellFuseBits(bel.x, bel.y, bits)] if bits else []
+
     def get_IDES10_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         return self.common_in_iologic_handler(bel)
 
@@ -2288,18 +2491,21 @@ class Device:
     def get_IOLOGIC_DUMMY_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         iol_bel = self.make_IologicBelDesc(bel)
         iol_bel = self.set_iologic_bel_fclk(iol_bel)
+        # Inherit GSREN default from MAIN_CELL (e.g. false for OSER8_MEM/IDES8_MEM)
+        main_cell = self.pnr.get_cell(bel.cell.attrs['MAIN_CELL'])
+        if 'GSREN' not in iol_bel.cell.parms:
+            if 'GSREN' in main_cell.parms:
+                iol_bel.cell.parms['GSREN'] = main_cell.parms['GSREN']
+            elif main_cell.typ in {'OSER8_MEM', 'IDES8_MEM'}:
+                iol_bel.cell.parms['GSREN'] = 'FALSE'
         attr_vals = self.common_iologic_handler(iol_bel)
-        if iol_bel.main_cell_outmode:
+        if 'OUTMODE' in iol_bel.cell.parms or iol_bel.main_cell_outmode:
             attr_vals += self.get_out_iologic_attrs(iol_bel)
+            self._queue_iologic('OUT', iol_bel, attr_vals)
         else:
             attr_vals += self.get_in_iologic_attrs(iol_bel)
-
-        av = self.set_iologic_attrvals(iol_bel, attr_vals)
-        fuses = []
-        bits = self.chipdb.get_iologic_fuses(iol_bel.x, iol_bel.y, av, iol_bel.idx_str)
-        if bits:
-            fuses.append(CellFuseBits(iol_bel.x, iol_bel.y, bits))
-        return fuses
+            self._queue_iologic('IN', iol_bel, attr_vals)
+        return []
 
     def get_IOLOGICI_EMPTY_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         iol_bel = self.make_IologicBelDesc(bel)
@@ -5730,6 +5936,19 @@ class GW5A(Device):
         for off in range(3):
             yield (bel.x + off, bel.y)
 
+    # DDR3 PHY primitives are not yet implemented for GW5A (Arora V); fail closed
+    def get_OSER8_MEM_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self.error_not_supported_cell_type(bel)
+
+    def get_IDES8_MEM_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self.error_not_supported_cell_type(bel)
+
+    def get_DLL_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self.error_not_supported_cell_type(bel)
+
+    def get_DQS_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self.error_not_supported_cell_type(bel)
+
     # debug
     def __repr__(self):
         return super().__repr__()  + f"| extra_slots:{self.extra_slots}, _no_pullup_cfgs:{self._no_pullup_cfgs} "
@@ -7151,6 +7370,7 @@ class Pack:
         """ Set fuses for Bels """
         for bel in self.device.mod_bels(self.pnr.get_bels()):
             self.fuses += getattr(self.device, f'get_{bel.cell.typ}_fuses')(bel)
+        self.fuses += self.device.flush_pending_iologic_fuses()
 
     def set_const_fuses(self):
         """ Set fuses that must always be in place """
