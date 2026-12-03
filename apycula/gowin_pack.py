@@ -1027,7 +1027,7 @@ class Device:
                  ('SINGLERESISTOR', 'OFF'), ('LVDS_OUT', 'OFF'), ('DDR_DYNTERM', 'NA'),
                  ('TO', 'INV'), ('PERSISTENT', 'OFF'), ('ODMUX', 'TRIMUX'),
                  ('OPENDRAIN', 'OFF')]
-        self.default_elvds_iobuf_attrs = [('SLEWRATE', 'FAST'),
+        self.default_elvds_iobuf_attrs = [('PULLMODE', 'NONE'), ('SLEWRATE', 'FAST'),
                  ('DRIVE', 'UNKNOWN'), ('HYSTERESIS', 'NA'), ('CLAMP', 'OFF'), ('DIFFRESISTOR', 'OFF'),
                  ('SINGLERESISTOR', 'OFF'), ('LVDS_OUT', 'OFF'), ('DDR_DYNTERM', 'NA'),
                  ('PERSISTENT', 'OFF'), ('ODMUX', 'TRIMUX'), ('PADDI', 'PADDI'),
@@ -2368,7 +2368,14 @@ class Device:
     def get_OSER8_MEM_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         if 'OUTMODE' not in bel.cell.parms:
             bel.cell.parms['OUTMODE'] = 'MODDRX4'
-        return self.common_out_iologic_handler(bel)
+        fuses = self.common_out_iologic_handler(bel)
+        if bel.cell.connections.get('Q1'):
+            iol_bel = self.make_IologicBelDesc(bel)
+            av = set()
+            self.chipdb.get_iob_attr_val(AttrVal('TRI_MUX', 'TMDDR'), av)
+            if av:
+                fuses += self.get_iob_fuses(iol_bel.x, iol_bel.y, iol_bel.idx_str, av)
+        return fuses
 
     def get_OSER10_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         return self.common_out_iologic_handler(bel)
